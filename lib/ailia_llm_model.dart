@@ -21,6 +21,9 @@ const String BACKEND_OPENCL = "OpenCL";
 /// Selects the Qualcomm Hexagon HTP backend provided by QNN.
 const String BACKEND_HTP = "HTP (QNN)";
 
+/// Selects the MediaTek NPU backend provided by Neuron Adapter.
+const String BACKEND_NEURON = "Neuron Adapter";
+
 /// Returns unique display names for the backends in [names].
 ///
 /// Repeated names receive their native list index, such as `Metal: GPU [0]`.
@@ -120,6 +123,24 @@ class AiliaLLMModel {
       return output.value.cast<Utf8>().toDartString();
     } finally {
       // The returned string belongs to the library; copy it before freeing output.
+      calloc.free(output);
+    }
+  }
+
+  /// Returns the device's QNN or Neuron model identifier without opening a model.
+  static String getModelName() {
+    final api = _getApi();
+    final output = calloc<Pointer<Char>>();
+    try {
+      final status = api.ailiaLLMGetModelName(output);
+      if (status != ailia_llm_dart.AILIA_LLM_STATUS_SUCCESS) {
+        throw StateError('Failed to get model name. Status: $status');
+      }
+      if (output.value == nullptr) {
+        throw StateError('Model name is null');
+      }
+      return output.value.cast<Utf8>().toDartString();
+    } finally {
       calloc.free(output);
     }
   }
@@ -246,11 +267,11 @@ class AiliaLLMModel {
     _qnnGraphSwitching = enable;
   }
 
-  /// Opens a GGUF model or a self-contained, SoC-specific QNN text package.
+  /// Opens a GGUF model or a SoC-specific `.qnn` or `.neuron` text package.
   /// With no backend argument, GGUF uses automatic GPU fitting with CPU
-  /// fallback, while .qnn selects HTP (QNN). Explicit Metal/GPU selection
-  /// still fits layers to available memory, but requires some GPU offload.
-  /// CPU/GPU for .qnn or HTP for GGUF is rejected.
+  /// fallback, `.qnn` selects HTP (QNN), and `.neuron` selects Neuron Adapter.
+  /// Explicit Metal/GPU selection still fits layers to available memory, but
+  /// requires some GPU offload.
   /// Use [openMultimodalProjectorFile] afterwards for vision or audio.
   /// [modelPath] is the model file path; [nCtx] is the context size in tokens.
   /// A context size of zero selects the package/model default.
@@ -274,7 +295,7 @@ class AiliaLLMModel {
     if (backendList.isEmpty) {
       throw Exception('ailiaLLM no available backend found');
     }
-    // The native API chooses GGUF GPU/CPU placement or QNN HTP by model format
+    // The native API chooses GGUF GPU/CPU placement, QNN HTP, or Neuron by format
     // when the caller did not explicitly select a backend.
     final automatic = backend.isEmpty;
     var backendIdx = automatic ? -1 : backendList.indexOf(backend);
@@ -328,17 +349,18 @@ class AiliaLLMModel {
       malloc.free(path);
     }
     if (status != 0) {
+      final detail = getErrorDetail();
       close();
-      throw Exception("ailiaLLMOpenModelFile returned an error status $status");
+      throw Exception("ailiaLLMOpenModelFile failed ($status) $detail");
     }
   }
 
   /// Open an MTP assistant and enable draft/target verification decoding.
-  /// Use a matching Gemma 4 assistant GGUF, or assistant .qnn for a QNN target.
+  /// Use the matching Gemma 4 assistant in GGUF, `.qnn`, or `.neuron` format.
   /// Call once after [open] and before setting a prompt.
-  /// Supports text generation with CPU/GPU Gemma 4 GGUF and QNN models.
   /// [assistantPath] is the assistant model file path.
-  /// [nDraft] is required: must be at least 1; QNN supports up to 3 draft tokens.
+  /// [nDraft] must be at least 1. Use 3 for Gemma 4 Neuron Adapter models.
+  /// QNN supports up to 3 draft tokens.
   /// Throws an [ArgumentError] if [nDraft] is not a positive unsigned 32-bit
   /// integer, or an [Exception] if the target is unopened or loading fails.
   void openMtpModel(String assistantPath, int nDraft) {
@@ -357,7 +379,7 @@ class AiliaLLMModel {
           : dllHandle.ailiaLLMOpenMtpModelFileA(pLLm.value, path.cast<Char>(), nDraft);
       if (status != ailia_llm_dart.AILIA_LLM_STATUS_SUCCESS) {
         throw Exception(
-            "ailiaLLMOpenMtpModelFile returned an error status $status");
+            "ailiaLLMOpenMtpModelFile failed ($status) ${getErrorDetail()}");
       }
     } finally {
       malloc.free(path);

@@ -1003,6 +1003,16 @@ class ailiaLlmFFI {
               ffi.Pointer<ffi.Pointer<ffi.Char>>)>>('ailiaLLMGetQNNModelName');
   late final _ailiaLLMGetQNNModelName = _ailiaLLMGetQNNModelNamePtr
       .asFunction<int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>();
+
+  /// Gets the device's QNN or Neuron model identifier as a library-owned string.
+  int ailiaLLMGetModelName(ffi.Pointer<ffi.Pointer<ffi.Char>> modelName) {
+    return _ailiaLLMGetModelName(modelName);
+  }
+
+  late final _ailiaLLMGetModelName = _lookup<
+          ffi.NativeFunction<ffi.Int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>>(
+          'ailiaLLMGetModelName')
+      .asFunction<int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>();
 }
 
 /// チャットメッセージ
