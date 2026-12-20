@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
-import 'dart:async';
-
 import 'package:ailia_llm/ailia_llm_model.dart';
+import 'package:flutter/material.dart';
+
 import 'utils/download_model.dart';
+import 'utils/sample_model.dart';
 
 void main() {
   runApp(const MyApp());
@@ -16,142 +16,142 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  final AiliaLLMModel _ailiaLlmModel = AiliaLLMModel();
-  String _predictText = "Plese push plus button";
-  String _backend = "";
-  String _profileText = "";
+  List<String> _backends = [];
+  String? _backend;
+  String _variant = 'e2b';
+  bool _useMtp = false;
+  bool _running = false;
+  String _response = '';
 
   @override
   void initState() {
     super.initState();
-    initPlatformState();
-  }
-
-  // Platform messages are asynchronous, so we initialize in an async method.
-  Future<void> initPlatformState() async {}
-
-  String _concatMessage(List<Map<String, dynamic>> messages) {
-    String text = "";
-    for (int i = 0; i < messages.length; i++) {
-      text = text + messages[i]["role"] + " : " + messages[i]["content"] + "\n";
+    try {
+      _backends = AiliaLLMModel.getBackendList();
+      if (_backends.isNotEmpty) {
+        _backend = _backends.first;
+      } else {
+        _response = 'No inference backend is available.';
+      }
+    } catch (error) {
+      _response = error.toString();
     }
-    return text;
   }
 
-  void _ailiaLLMTest() async {
+  Future<void> _run(String backend) async {
     setState(() {
-      _predictText = "Downloading...";
+      _running = true;
+      _response = 'Downloading model files…';
     });
 
-    downloadModel(
-        "https://storage.googleapis.com/ailia-models/gemma/gemma-4-E2B-it-Q4_K_M.gguf",
-        "gemma-4-E2B-it-Q4_K_M.gguf", (model_file) {
-      setState(() {
-        _predictText = "Processing...";
-      });
+    try {
+      final selected = resolveSampleBackend(backend);
+      if (selected.backend != backend) {
+        setState(() => _response = 'Model name unavailable. Using CPU…');
+      }
+      final model = selectSampleModel(selected.backend,
+          soc: selected.soc, variant: _variant, useMtp: _useMtp);
+      final target = await downloadModel(
+          model.url(model.filename), model.filename,
+          release: model.release);
+      final assistantName = model.assistant;
+      final assistant = assistantName == null
+          ? null
+          : await downloadModel(model.url(assistantName), assistantName,
+              release: model.release);
+      if (!mounted) return;
+      setState(() => _response = 'Generating…');
+      // Let the status paint before entering the synchronous native API.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
 
-      int nCtx = 8192;
-      _ailiaLlmModel.open(model_file.path, nCtx, backend: _backend);
+      final llm = AiliaLLMModel();
+      try {
+        final stopwatch = Stopwatch()..start();
+        llm.open(target.path, model.context, backend: selected.backend);
+        if (assistant != null) llm.openMtpModel(assistant.path, 3);
 
-      int startTime = DateTime.now().millisecondsSinceEpoch;
-
-      List<Map<String, dynamic>> messages =
-          List<Map<String, dynamic>>.empty(growable: true);
-      messages.add({"role": "system", "content": "語尾に「わん」をつけてください。"});
-      messages.add({"role": "user", "content": "こんにちは。"});
-
-      _ailiaLlmModel.setPrompt(messages);
-      _predictText = "";
-      while (true) {
-        String? deltaText = _ailiaLlmModel.generate();
-        if (deltaText == null) {
-          break;
+        final messages = <Map<String, dynamic>>[
+          {'role': 'system', 'content': '語尾に「わん」をつけてください。'},
+        ];
+        for (final prompt in ['こんにちは。', '前回の回答を英語にしてください。']) {
+          messages.add({'role': 'user', 'content': prompt});
+          llm.setPrompt(messages);
+          final reply = StringBuffer();
+          String? delta;
+          while ((delta = llm.generate()) != null) {
+            reply.write(delta);
+          }
+          if (llm.contextFull()) throw StateError('Context full');
+          messages.add({'role': 'assistant', 'content': reply.toString()});
         }
-        _predictText = _predictText + deltaText;
+
+        stopwatch.stop();
+        final conversation = messages
+            .skip(1)
+            .map((message) => '${message['role']}: ${message['content']}')
+            .join('\n\n');
+        final elapsed =
+            (stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(2);
+        setState(() =>
+            _response = '$conversation\n\n${selected.backend} • $elapsed s');
+      } finally {
+        llm.close();
       }
-
-      messages.add({"role": "assistant", "content": _predictText});
-
-      setState(() {
-        _predictText = _concatMessage(messages);
-      });
-
-      messages.add({"role": "user", "content": "前回の回答を英語にしてください。"});
-
-      _ailiaLlmModel.setPrompt(messages);
-      _predictText = "";
-      while (true) {
-        String? deltaText = _ailiaLlmModel.generate();
-        if (deltaText == null) {
-          break;
-        }
-        _predictText = _predictText + deltaText;
-      }
-
-      messages.add({"role": "assistant", "content": _predictText});
-
-      if (_ailiaLlmModel.contextFull()) {
-        print("Context Full");
-      }
-
-      int contextSize = _ailiaLlmModel.getTokenCount("トークンの数を数えます。");
-      if (contextSize != 7) {
-        _predictText = "contextSize error $contextSize";
-      }
-
-      int endTime = DateTime.now().millisecondsSinceEpoch;
-      _profileText = "processing time : ${(endTime - startTime) / 1000} sec";
-
-      _ailiaLlmModel.close();
-
-      setState(() {
-        _predictText = _concatMessage(messages);
-        _profileText = _profileText;
-      });
-    });
-  }
-
-  void _incrementCounter() async {
-    _ailiaLLMTest();
+    } catch (error) {
+      if (mounted) setState(() => _response = error.toString());
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    List<String> backendList = AiliaLLMModel.getBackendList();
-    if (_backend == "") {
-      _backend = backendList[0];
-    }
+    final backend = _backend;
     return MaterialApp(
       home: Scaffold(
-        appBar: AppBar(
-          title: const Text('ailia LLM example app'),
-        ),
-        body: Center(
-          child: Column(
-              mainAxisAlignment: MainAxisAlignment.start,
-              children: <Widget>[
-                Text('$_predictText\n'),
-                Text('$_profileText\n'),
-                DropdownButton(
-                  items: backendList
-                      .map((item) => DropdownMenuItem(
-                            child: Text(item),
-                            value: item,
-                          ))
-                      .toList(),
-                  onChanged: (String? value) {
-                    setState(() {
-                      _backend = value!;
-                    });
-                  },
-                  value: _backend,
-                ),
-              ]),
-        ),
-        floatingActionButton: FloatingActionButton(
-          onPressed: _incrementCounter,
-          tooltip: 'Inference',
-          child: const Icon(Icons.add),
+        appBar: AppBar(title: const Text('ailia LLM example')),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            DropdownButton<String>(
+              isExpanded: true,
+              value: backend,
+              items: _backends
+                  .map((name) =>
+                      DropdownMenuItem(value: name, child: Text(name)))
+                  .toList(),
+              onChanged:
+                  _running ? null : (value) => setState(() => _backend = value),
+            ),
+            if (backend != null &&
+                (isBackend(backend, BACKEND_NEURON) ||
+                    isBackend(backend, BACKEND_HTP))) ...[
+              DropdownButton<String>(
+                value: _variant,
+                items: const [
+                  DropdownMenuItem(value: 'e2b', child: Text('Gemma 4 E2B')),
+                  DropdownMenuItem(value: 'e4b', child: Text('Gemma 4 E4B')),
+                ],
+                onChanged: _running
+                    ? null
+                    : (value) => setState(() => _variant = value!),
+              ),
+              CheckboxListTile(
+                title: const Text('Use MTP assistant'),
+                value: _useMtp,
+                onChanged: _running
+                    ? null
+                    : (checked) => setState(() => _useMtp = checked!),
+              ),
+            ],
+            FilledButton(
+              onPressed:
+                  _running || backend == null ? null : () => _run(backend),
+              child: const Text('Run inference'),
+            ),
+            SelectableText(_response),
+          ],
         ),
       ),
     );
