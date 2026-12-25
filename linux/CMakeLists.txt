@@ -50,6 +50,7 @@ if(AILIA_LLM_PROCESSOR MATCHES "^(arm64|aarch64)$")
   set(ailia_llm_bundled_libraries
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libailia_llm.so"
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libailia_llm_qnn.so"
+    "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libailia_llm_neuron.so"
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libggml-base.so"
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libggml-cpu-armv8.0_1.so"
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_LLM_ARCH}/libggml-cpu-armv8.2_2.so"
