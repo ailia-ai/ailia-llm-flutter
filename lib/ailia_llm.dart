@@ -156,6 +156,34 @@ class ailiaLlmFFI {
   late final _ailiaLLMSetNumThreads = _ailiaLLMSetNumThreadsPtr
       .asFunction<int Function(ffi.Pointer<AILIALLM>, int)>();
 
+  /// Sets the memory mode.
+  ///
+  /// Parameters:
+  ///
+  /// - `llm`: LLM instance
+  /// - `mode`: AILIA_LLM_MEMORY_MODE_DEFAULT (default) or AILIA_LLM_MEMORY_MODE_LOW
+  ///
+  /// Returns:
+  ///
+  /// AILIA_LLM_STATUS_SUCCESS on success, AILIA_LLM_STATUS_INVALID_ARGUMENT for invalid arguments,
+  /// or AILIA_LLM_STATUS_INVALID_STATE if a model is already open.
+  ///
+  /// Call this function after ailiaLLMCreate and before opening the model.
+  /// LOW disables CPU weight repacking for the GGUF target and MTP assistant to reduce memory use.
+  /// Speed and generated tokens may change. QNN, Neuron and multimodal projectors are unaffected.
+  int ailiaLLMSetMemoryMode(ffi.Pointer<AILIALLM> llm, int mode) {
+    return _ailiaLLMSetMemoryMode(llm, mode);
+  }
+
+  late final _ailiaLLMSetMemoryModePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int Function(ffi.Pointer<AILIALLM>, ffi.UnsignedInt)
+        >
+      >('ailiaLLMSetMemoryMode');
+  late final _ailiaLLMSetMemoryMode = _ailiaLLMSetMemoryModePtr
+      .asFunction<int Function(ffi.Pointer<AILIALLM>, int)>();
+
   /// Creates a LLM instance.
   ///
   /// Parameters:
@@ -1111,3 +1139,7 @@ const int AILIA_LLM_STATUS_PARSE_ERROR = -10;
 const int AILIA_LLM_STATUS_UNIMPLEMENTED = -15;
 
 const int AILIA_LLM_STATUS_OTHER_ERROR = -128;
+
+const int AILIA_LLM_MEMORY_MODE_DEFAULT = 0;
+
+const int AILIA_LLM_MEMORY_MODE_LOW = 1;

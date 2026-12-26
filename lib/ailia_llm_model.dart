@@ -6,6 +6,12 @@ import 'package:ffi/ffi.dart';
 
 import 'ailia_llm.dart' as ailia_llm_dart;
 
+/// Uses the default GGUF weight layout for the selected backend.
+const int MEMORY_MODE_DEFAULT = ailia_llm_dart.AILIA_LLM_MEMORY_MODE_DEFAULT;
+
+/// Disables CPU weight repacking for GGUF models to reduce memory use.
+const int MEMORY_MODE_LOW = ailia_llm_dart.AILIA_LLM_MEMORY_MODE_LOW;
+
 /// Selects the CPU backend.
 const String BACKEND_CPU = "CPU";
 
@@ -92,6 +98,7 @@ class AiliaLLMModel {
   bool _contextFull = false;
   bool? _qnnGraphSwitching;
   int _numThreads = 0;
+  int _memoryMode = MEMORY_MODE_DEFAULT;
   Uint8List _buf = Uint8List(0);
   String _beforeText = "";
   bool _multimodalProjectorOpened = false;
@@ -243,6 +250,24 @@ class AiliaLLMModel {
     _numThreads = nThreads;
   }
 
+  /// Sets the memory mode.
+  ///
+  /// Call this method before [open] with [MEMORY_MODE_DEFAULT] or [MEMORY_MODE_LOW].
+  /// The mode applies to the GGUF target and MTP assistant and persists
+  /// across [close]. Speed and generated tokens may change.
+  void setMemoryMode(int mode) {
+    if (mode != MEMORY_MODE_DEFAULT && mode != MEMORY_MODE_LOW) {
+      throw ArgumentError.value(mode, 'mode', 'Invalid memory mode');
+    }
+    if (pLLm != nullptr && pLLm.value != nullptr) {
+      final status = dllHandle.ailiaLLMSetMemoryMode(pLLm.value, mode);
+      if (status != ailia_llm_dart.AILIA_LLM_STATUS_SUCCESS) {
+        throw Exception('ailiaLLMSetMemoryMode returned an error status $status');
+      }
+    }
+    _memoryMode = mode;
+  }
+
   /// Configures QNN graph switching before [open]; disabled by default.
   /// [enable] selects whether graph switching is enabled.
   /// Applies to LLM, MTP, vision and audio graphs.
@@ -270,11 +295,13 @@ class AiliaLLMModel {
   /// Opens a GGUF model or a SoC-specific `.qnn` or `.neuron` text package.
   /// With no backend argument, GGUF uses automatic GPU fitting with CPU
   /// fallback, `.qnn` selects HTP (QNN), and `.neuron` selects Neuron Adapter.
+  /// On Linux ARM64 with NXP i.MX95, pass `Neutron` to run Gemma 4 E2B IT and
+  /// E4B IT Q4_K_M GGUF models on the NPU.
   /// Explicit Metal/GPU selection still fits layers to available memory, but
   /// requires some GPU offload.
   /// Use [openMultimodalProjectorFile] afterwards for vision or audio.
   /// [modelPath] is the model file path; [nCtx] is the context size in tokens.
-  /// A context size of zero selects the package/model default.
+  /// A context size of zero selects the package/model default, or 8192 tokens on NXP Neutron.
   /// [backend] accepts a name from [getBackendList] or a backend constant;
   /// a constant selects the first matching device, and an empty string selects
   /// automatically. Any existing instance is closed before opening the model.
@@ -320,6 +347,15 @@ class AiliaLLMModel {
     if (status != 0) {
       close();
       throw Exception('ailiaLLMSetNumThreads returned an error status $status');
+    }
+
+    if (_memoryMode != MEMORY_MODE_DEFAULT) {
+      try {
+        setMemoryMode(_memoryMode);
+      } catch (_) {
+        close();
+        rethrow;
+      }
     }
 
     if (_qnnGraphSwitching != null) {
